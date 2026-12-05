@@ -31,3 +31,7 @@ STEP does not preserve Fusion design history or cloud links. For a native linked
 Open `export-report.jsonl` in a text editor to find per-file results, failures, and links back to Fusion. Lines marked `exported_with_limitations` identify STEP and PDF exports, and `skipped` identifies files excluded by your format settings. File names may be shortened or adjusted for the local filesystem. The export covers saved files and folders visible through the desktop API. Project permissions, version history, and other cloud metadata are outside its scope. If a file type cannot be downloaded or exported through the API, the report records the failure and the run continues.
 
 See [Troubleshooting and report reference](docs/TROUBLESHOOTING.md) for missing designs, cancellation, and repeat exports.
+
+## Free to use
+
+Fusion Project Export is free to use and provided as is, without warranty. Donations are entirely optional. If you’d like to support the project, you can [donate via PayPal.Me](https://paypal.me/bdiffenbaugh).
