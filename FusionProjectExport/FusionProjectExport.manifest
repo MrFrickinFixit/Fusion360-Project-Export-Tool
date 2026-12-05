@@ -4,7 +4,7 @@
   "id": "5b8ed123-b2eb-463a-8d0b-69ce28110be7",
   "author": "",
   "description": {"": "Export projects from accessible Fusion hubs to a local folder."},
-  "version": "1.0.0",
+  "version": "1.1.0",
   "supportedOS": "windows|mac",
   "editEnabled": true
 }

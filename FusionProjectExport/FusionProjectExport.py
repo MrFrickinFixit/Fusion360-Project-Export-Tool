@@ -32,6 +32,8 @@ class ExportSettings:
     projects_by_hub: tuple
     formats: frozenset
     skip_existing: bool = False
+    step_exclusions: frozenset = frozenset()
+    selected_files: frozenset | None = None
 
 
 def safe_name(name):
@@ -44,11 +46,12 @@ def safe_name(name):
     return name
 
 
-def available_path(parent, name, extension=""):
-    occupied = {entry.name.casefold() for entry in parent.iterdir()}
+def available_path(parent, name, extension="", occupied=None):
+    if occupied is None:
+        occupied = {entry.name.casefold() for entry in parent.iterdir()}
     candidate = name + extension
     index = 2
-    while candidate.casefold() in occupied:
+    while candidate.casefold() in occupied or (parent / candidate).exists():
         candidate = f"{name} ({index}){extension}"
         index += 1
     return parent / candidate
@@ -57,6 +60,14 @@ def available_path(parent, name, extension=""):
 def items(collection):
     for index in range(collection.count):
         yield collection.item(index)
+
+
+def file_category(file, extension):
+    if extension == "f2d":
+        return "pdf"
+    if extension in {"f3d", "f3z"}:
+        return "step" if extension == "f3z" or file.hasChildReferences else "f3d"
+    return "uploads"
 
 
 def previous_exports(destination, current_run):
@@ -114,7 +125,12 @@ class ProjectExport:
         adsk.doEvents()
         return self.progress.wasCancelled
 
-    def export_file(self, file, parent, source):
+    def show_stage(self, stage, source, project_status):
+        self.progress.message = f"{project_status}\n{stage}: {source}"
+        self.record("processing", source, stage)
+        adsk.doEvents()
+
+    def export_file(self, file, parent, source, project_status, occupied):
         target = None
         url = None
         try:
@@ -125,23 +141,24 @@ class ProjectExport:
             if extension and name.lower().endswith("." + extension):
                 name = name[:-(len(extension) + 1)]
 
-            detail = ""
-            if extension == "f2d":
-                suffix = ".pdf"
-                category = "pdf"
-                detail = "Drawing sheets only. Use Fusion web to export an editable archive."
-            elif extension in {"f3d", "f3z"}:
-                linked = extension == "f3z" or file.hasChildReferences
-                category = "step" if linked else "f3d"
-                suffix = "." + category
-                if linked:
-                    detail = "Assembly geometry only. Export F3Z in Fusion to preserve links."
-            else:
-                category = "uploads"
+            category = file_category(file, extension)
+            suffix = f".{category}"
+            if category == "uploads":
                 suffix = "." + safe_name(extension) if extension else ""
+            detail = {
+                "pdf": "Drawing sheets only. Use Fusion web to export an editable archive.",
+                "step": "Assembly geometry only. Export F3Z in Fusion to preserve links.",
+            }.get(category, "")
 
             if category not in self.settings.formats:
                 self.record("skipped", source, f"{FORMATS[category]} disabled in settings.", url=url)
+                return
+            if category == "step" and source in self.settings.step_exclusions:
+                self.record("skipped", source, "Assembly is excluded from STEP export.", url=url)
+                return
+            selected = self.settings.selected_files
+            if selected is not None and (file.id, category) not in selected:
+                self.record("skipped", source, "File was not selected in the export tree.", url=url)
                 return
 
             existing = self.existing.get((url, suffix.casefold()))
@@ -149,24 +166,30 @@ class ProjectExport:
                 self.record("already_exists", source, f"Previous output: {existing}", url=url)
                 return
 
-            target = available_path(parent, safe_name(name), suffix)
+            target = available_path(parent, safe_name(name), suffix, occupied)
             # Publish the output only after Fusion reports success and writes the file.
             with tempfile.TemporaryDirectory(prefix="_export-", dir=parent) as staging:
                 pending = Path(staging) / target.name
                 if extension in {"f3d", "f3z", "f2d"}:
-                    self.export_document(file, pending)
-                elif not file.download(str(pending), None):
-                    raise RuntimeError("Fusion declined the download for this file type.")
+                    if not self.export_document(file, pending, source, project_status):
+                        return
+                else:
+                    self.show_stage("Downloading upload", source, project_status)
+                    if self.progress.wasCancelled:
+                        return
+                    if not file.download(str(pending), None):
+                        raise RuntimeError("Fusion declined the download for this file type.")
                 if not pending.is_file() or pending.stat().st_size == 0:
                     raise RuntimeError("Fusion did not write the expected output file.")
                 pending.rename(target)
+                occupied.add(target.name.casefold())
         except Exception as error:
             self.record("failed", source, str(error), url=url)
         else:
             status = "exported_with_limitations" if detail else "exported"
             self.record(status, source, detail, target, url)
 
-    def export_document(self, file, target):
+    def export_document(self, file, target, source, project_status):
         documents = self.app.documents
         existing = None
         for document in items(documents):
@@ -177,10 +200,17 @@ class ProjectExport:
                 if origin.versionNumber == file.versionNumber:
                     existing = document
 
+        if existing is None:
+            self.show_stage("Opening design or drawing", source, project_status)
+            if self.progress.wasCancelled:
+                return False
         document = existing or documents.open(file, target.suffix == ".pdf")
         if not document:
             raise RuntimeError("Fusion could not open the saved document.")
         try:
+            self.show_stage(f"Exporting {target.suffix[1:].upper()}", source, project_status)
+            if self.progress.wasCancelled:
+                return False
             if target.suffix == ".pdf":
                 drawing = adsk.drawing.DrawingDocument.cast(document)
                 if not drawing:
@@ -205,8 +235,13 @@ class ProjectExport:
         finally:
             if existing is None:
                 document.close(False)
+        return True
 
     def export_folder(self, folder, destination, source, project_status):
+        self.show_stage("Listing folder", source, project_status)
+        if self.progress.wasCancelled:
+            return
+        occupied = {entry.name.casefold() for entry in destination.iterdir()}
         try:
             for file in items(folder.dataFiles):
                 if self.cancelled():
@@ -219,16 +254,19 @@ class ProjectExport:
                 self.progress.message = f"{project_status}\n{file_source}"
                 if self.cancelled():
                     return
-                self.export_file(file, destination, file_source)
+                self.export_file(file, destination, file_source, project_status, occupied)
         except Exception as error:
             self.record("failed", source, f"Could not list files in this folder: {error}")
+        if self.cancelled():
+            return
         for child in items(folder.dataFolders):
             if self.cancelled():
                 return
             child_source = f"{source}/{child.name}"
             try:
-                child_target = available_path(destination, safe_name(child.name))
+                child_target = available_path(destination, safe_name(child.name), occupied=occupied)
                 child_target.mkdir()
+                occupied.add(child_target.name.casefold())
                 self.export_folder(child, child_target, child_source, project_status)
             except Exception as error:
                 self.record("failed", child_source, str(error))
@@ -338,12 +376,35 @@ class SettingsChanged(adsk.core.InputChangedEventHandler):
             input_id = args.input.id
             if input_id == "browse":
                 self.dialog.browse()
+            elif input_id == "load_file_tree":
+                self.dialog.load_file_tree()
+            elif input_id in FORMATS:
+                self.dialog.update_tree_filters()
             elif input_id == "scope":
                 self.dialog.update_scope()
             elif input_id in {"select_all_projects", "clear_projects"}:
                 self.dialog.check_projects(input_id == "select_all_projects")
         except Exception:
             self.dialog.ui.messageBox(traceback.format_exc())
+
+
+class FileTreeChanged(adsk.core.HTMLEventHandler):
+    def __init__(self, dialog):
+        super().__init__()
+        self.dialog = dialog
+
+    def notify(self, args):
+        if args.action != "fileSelection" or args.browserCommandInput.id != "file_tree":
+            return
+        data = json.loads(args.data)
+        if data["revision"] != self.dialog.tree_revision:
+            return
+        key = (data["id"], data["category"])
+        if key in self.dialog.tree_keys:
+            if data["checked"]:
+                self.dialog.tree_selection.add(key)
+            else:
+                self.dialog.tree_selection.discard(key)
 
 
 class ValidateSettings(adsk.core.ValidateInputsEventHandler):
@@ -390,6 +451,11 @@ class ExportDialog:
         self.handlers = []
         self.definition = None
         self.export_event = None
+        self.tree_revision = None
+        self.tree_projects = None
+        self.tree_keys = set()
+        self.tree_selection = set()
+        self.scanning_tree = False
         self.export_event_id = f"{EXPORT_EVENT_ID}_{uuid4().hex}"
         self.dispatch_done = threading.Event()
         self.settings = None
@@ -413,7 +479,7 @@ class ExportDialog:
     def create_inputs(self, command):
         command.okButtonText = "Export"
         command.isExecutedWhenPreEmpted = False
-        command.setDialogInitialSize(460, 440)
+        command.setDialogInitialSize(625, 790)
         inputs = command.commandInputs
 
         self.destination = inputs.addStringValueInput("destination", "Destination", "")
@@ -464,6 +530,19 @@ class ExportDialog:
             "Reuse matching files recorded by earlier runs in this destination. "
             "This does not check whether the source version changed."
         )
+        self.step_exclusions = inputs.addTextBoxCommandInput(
+            "step_exclusions", "Exclude STEP paths", "", 3, False
+        )
+        self.step_exclusions.tooltip = "Paste full Fusion source paths from the export report, one per line."
+        tree_group = inputs.addGroupCommandInput("file_selection", "Choose individual files")
+        tree_group.isExpanded = True
+        tree_inputs = tree_group.children
+        load = tree_inputs.addBoolValueInput("load_file_tree", "Load file tree", False, "", False)
+        load.isFullWidth = True
+        page = Path(__file__).resolve().with_name("file_tree.html")
+        self.file_tree = tree_inputs.addBrowserCommandInput("file_tree", "", page.as_uri(), 220, 420)
+        self.file_tree.isFullWidth = True
+        self.connect(command.incomingFromHTML, FileTreeChanged(self))
         self.connect(command.inputChanged, SettingsChanged(self))
         self.connect(command.validateInputs, ValidateSettings(self))
         self.connect(command.execute, CommandAction(self.confirm))
@@ -505,11 +584,10 @@ class ExportDialog:
             for item, _ in self.project_choices[index]:
                 item.isSelected = checked
 
-    def read_settings(self):
-        destination = self.destination_path()
-        formats = frozenset(key for key, option in self.format_inputs.items() if option.value)
-        if destination is None or not formats:
-            return None
+    def checked_formats(self):
+        return frozenset(key for key, option in self.format_inputs.items() if option.value)
+
+    def checked_projects(self):
         projects_by_hub = []
         for index in self.scoped_indexes():
             hub_name, _ = self.hubs[index]
@@ -517,15 +595,107 @@ class ExportDialog:
                              if item.isSelected)
             if selected:
                 projects_by_hub.append((hub_name, selected))
-        if not projects_by_hub:
+        return tuple(projects_by_hub)
+
+    def update_tree_filters(self):
+        if self.tree_revision is not None:
+            self.file_tree.sendInfoToHTML("formats", json.dumps(sorted(self.checked_formats())))
+
+    def load_file_tree(self):
+        projects = self.checked_projects()
+        if self.scanning_tree:
+            return
+        if not projects:
+            self.ui.messageBox("Choose at least one project before loading the file tree.")
+            return
+
+        self.scanning_tree = True
+        progress = None
+        try:
+            progress = self.ui.createProgressDialog()
+            progress.show("Load file tree", "Reading project folders…", 0, sum(len(group) for _, group in projects))
+            progress.isCancelButtonShown = True
+            keys = set()
+
+            def scan_folder(folder, name):
+                progress.message = f"Reading folder: {name}"
+                adsk.doEvents()
+                if progress.wasCancelled:
+                    return None
+                children = []
+                for file in items(folder.dataFiles):
+                    category = file_category(file, file.fileExtension.lower().lstrip("."))
+                    key = (file.id, category)
+                    keys.add(key)
+                    children.append({"name": file.name, "id": key[0], "category": category})
+                for child in items(folder.dataFolders):
+                    node = scan_folder(child, child.name)
+                    if node is None:
+                        return None
+                    children.append(node)
+                return {"name": name, "children": sorted(children, key=lambda node: (
+                    "children" not in node, node["name"].casefold()
+                ))}
+
+            hubs = []
+            for hub, selected_projects in projects:
+                project_nodes = []
+                for project in selected_projects:
+                    node = scan_folder(project.rootFolder, project.name)
+                    if node is None:
+                        return
+                    project_nodes.append(node)
+                    progress.progressValue += 1
+                hubs.append({"name": hub, "children": project_nodes})
+            if projects != self.checked_projects():
+                self.ui.messageBox("The project selection changed. Load the file tree again.")
+                return
+
+            revision = uuid4().hex
+            selected = (self.tree_selection & keys) | (keys - self.tree_keys)
+            payload = {
+                "revision": revision, "nodes": hubs, "formats": sorted(self.checked_formats()),
+                "unchecked": list(keys - selected), "labels": FORMATS,
+            }
+            if not self.file_tree.sendInfoToHTML("tree", json.dumps(payload)):
+                raise RuntimeError("Fusion could not display the file tree.")
+            self.tree_revision = revision
+            self.tree_projects = projects
+            self.tree_keys = keys
+            self.tree_selection = selected
+        finally:
+            if progress is not None:
+                progress.hide()
+            self.scanning_tree = False
+
+    def read_settings(self):
+        destination = self.destination_path()
+        formats = self.checked_formats()
+        projects_by_hub = self.checked_projects()
+        if destination is None or not formats or not projects_by_hub or self.scanning_tree:
             return None
-        return ExportSettings(destination, tuple(projects_by_hub), formats, self.skip_existing.value)
+        exclusions = frozenset(
+            line.strip() for line in self.step_exclusions.text.splitlines() if line.strip()
+        )
+        return ExportSettings(
+            destination, projects_by_hub, formats, self.skip_existing.value, exclusions,
+            frozenset(self.tree_selection) if self.tree_revision is not None else None,
+        )
 
     def confirm(self, args):
         self.settings = self.read_settings()
+        error = ""
         if self.settings is None:
+            error = "Choose a destination, at least one project, and a file type."
+        elif self.tree_revision is not None:
+            if self.tree_projects != self.settings.projects_by_hub:
+                error = "The project selection changed. Load the file tree again."
+            elif not any(category in self.settings.formats for _, category in self.tree_selection):
+                error = "Select at least one file of a checked type in the file tree."
+        if error:
+            self.settings = None
             args.executeFailed = True
-            args.executeFailedMessage = "Choose a destination, at least one project, and a file type."
+            args.executeFailedMessage = error
 
     def finished(self, args):
         # Defer both export and cancellation cleanup until the command is idle.

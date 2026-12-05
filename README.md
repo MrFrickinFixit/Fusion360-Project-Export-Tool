@@ -8,10 +8,11 @@ You need the Autodesk Fusion desktop app, access to the projects you want to exp
 
 1. Clone this repository or choose **Code → Download ZIP** on GitHub and extract it.
 2. In Fusion, open **Utilities → Scripts and Add-Ins**.
-3. Click **+ → Script or add-in from device** and select the `FusionProjectExport` folder containing the Python script and manifest.
+3. Click **+ → Script or add-in from device** and select the `FusionProjectExport` folder containing the Python script, manifest, and `file_tree.html`.
 4. Find **FusionProjectExport** in the list and click **Run**.
 5. In **Fusion Project Export**, enter an existing destination folder or click **Browse**. Choose **All accessible hubs** or one hub. Under **Projects**, open each hub's checklist to choose individual projects. **Select all projects** and **Clear projects** apply to the current hub scope. All projects and file types are selected by default.
-6. Click **Export**. The progress dialog shows the current project and file, and the bar advances as each project is processed. Use **Cancel** to stop between files. Completed exports stay on disk.
+6. To select individual files, click **Load file tree**. Expand the hub, project, and folder branches. The **Include** checkboxes filter the tree by output type. Matching files start checked. Uncheck any you want to omit. Reload the tree after changing the project selection.
+7. Click **Export**. The progress dialog shows the current project and file, and the bar advances as each project is processed. Use **Cancel** to stop between files. Completed exports stay on disk.
 
 Enable **Skip existing exports** to reuse matching files recorded by previous runs in the same destination. The script matches the Fusion file link and output extension and checks that the earlier file exists and is nonempty. The setting is off by default. It does not compare source versions, so leave it off when you want a fresh export of updated designs. Existing files stay in their original run folders, and the new report lists their locations with the status `already_exists`.
 

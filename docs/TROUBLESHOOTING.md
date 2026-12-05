@@ -11,6 +11,18 @@
 
 Choose an existing destination directory and select at least one project and one file type. Use **Browse** if Fusion does not accept a typed path.
 
+## A file is missing from the selection tree
+
+The tree shows files that match the checked **Include** types. Expand the hub, project, and folder branches to find them. If you changed the selected projects, click **Load file tree** again. Files you uncheck are marked `skipped` in the report. If the tree is blank after updating the script, check that `file_tree.html` is beside the Python script and manifest.
+
+## A large export appears to hang
+
+The progress dialog shows whether Fusion is listing a folder, opening a document, translating an export, or downloading an upload. The bar advances by project. If the interface stops repainting, open the current run's `export-report.jsonl` in a text editor. Each `processing` entry is written before the operation starts, so the last entry can identify the current file and stage even if Fusion is busy.
+
+Fusion's desktop design-open and export calls are synchronous. Large assemblies can take time to load referenced designs and translate geometry to STEP. Cancel takes effect after the current Fusion call returns. If a run is interrupted, keep its report and enable **Skip existing exports** when rerunning to reuse files already written.
+
+To defer an individual assembly, keep **Linked assemblies (.step)** checked and paste the assembly's full `source` value from the report into **Exclude STEP paths**. Enter one path per line, starting with the hub name. Use the exact spelling and capitalization from the report. Exclusions apply to the current run. Matching assemblies are marked `skipped` in the report. Other assemblies continue to export.
+
 ## Cancelling or restarting
 
 **Cancel** stops between file operations. A cloud download or a Fusion file export already in progress can take time to finish. Completed files remain on disk. If **Scripts and Add-Ins** still spins after the current operation finishes, save open work and restart Fusion.
@@ -25,9 +37,10 @@ To apply an update to a linked script, replace the files in the linked folder an
 
 | Status | Meaning |
 | --- | --- |
+| `processing` | A folder or file operation is about to start. |
 | `exported` | The file was written to the current run folder. |
 | `exported_with_limitations` | A linked assembly was exported as STEP or a drawing as PDF. The detail explains what the output preserves. |
-| `skipped` | The matching file type was disabled in the dialog. |
+| `skipped` | The file type was disabled, the file was unchecked in the tree, or the assembly was on the STEP exclusion list. |
 | `already_exists` | An earlier run already contains a matching export. The detail shows its location. |
 | `failed` | Fusion or the local filesystem returned an error for the file, folder, or hub. |
 | `finished`, `cancelled` | The final line summarizes the run. |

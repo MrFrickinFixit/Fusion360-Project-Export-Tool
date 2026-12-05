@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Export files</title>
+<style>
+  :root { color-scheme: light dark; font: 13px system-ui, sans-serif; }
+  body { margin: 8px; }
+  details { margin-block: 4px; }
+  summary { cursor: pointer; }
+  .children { margin-inline-start: 16px; }
+  label { display: flex; align-items: baseline; gap: 6px; margin-block: 3px; overflow-wrap: anywhere; }
+  input { align-self: start; flex: none; }
+  small { opacity: .8; }
+  #status { margin: 0 0 8px; }
+</style>
+<p id="status" role="status">Select projects, then click Load file tree to choose individual files.</p>
+<div id="tree"></div>
+<script>
+  const tree = document.getElementById("tree");
+  const status = document.getElementById("status");
+  let catalog;
+  let unchecked = new Set();
+  const key = (id, category) => JSON.stringify([id, category]);
+
+  function render() {
+    const enabled = new Set(catalog.formats);
+    let visible = 0;
+    let checked = 0;
+    function updateStatus() {
+      status.textContent = visible
+        ? checked + " of " + visible + " matching files selected"
+        : "No files match the checked file types.";
+    }
+
+    function branch(node, depth) {
+      if (!node.children) {
+        if (!enabled.has(node.category)) return null;
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        const type = document.createElement("small");
+        const fileKey = key(node.id, node.category);
+        input.type = "checkbox";
+        input.checked = !unchecked.has(fileKey);
+        type.textContent = catalog.labels[node.category];
+        label.append(input, node.name, type);
+        visible++;
+        if (input.checked) checked++;
+        const revision = catalog.revision;
+        input.addEventListener("change", async () => {
+          const intended = input.checked;
+          input.disabled = true;
+          try {
+            await adsk.fusionSendData("fileSelection", JSON.stringify({
+              revision, id: node.id, category: node.category, checked: intended
+            }));
+            if (revision !== catalog.revision) return;
+            if (intended) unchecked.delete(fileKey);
+            else unchecked.add(fileKey);
+            if (input.isConnected) {
+              checked += intended ? 1 : -1;
+              updateStatus();
+            } else {
+              render();
+            }
+          } catch {
+            input.checked = !intended;
+            status.textContent = "Fusion could not save that selection. Try again.";
+          } finally {
+            input.disabled = false;
+          }
+        });
+        return label;
+      }
+
+      const children = document.createElement("div");
+      children.className = "children";
+      for (const child of node.children) {
+        const element = branch(child, depth + 1);
+        if (element) children.append(element);
+      }
+      if (!children.childElementCount) return null;
+      const group = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = node.name;
+      group.open = depth < 2;
+      group.append(summary, children);
+      return group;
+    }
+
+    const result = document.createDocumentFragment();
+    for (const node of catalog.nodes) {
+      const element = branch(node, 0);
+      if (element) result.append(element);
+    }
+    tree.replaceChildren(result);
+    updateStatus();
+  }
+
+  window.fusionJavaScriptHandler = { handle(action, data) {
+    if (action === "tree") {
+      catalog = JSON.parse(data);
+      unchecked = new Set(catalog.unchecked.map(item => key(...item)));
+    } else if (action === "formats" && catalog) {
+      catalog.formats = JSON.parse(data);
+    } else {
+      return "ignored";
+    }
+    render();
+    return "ok";
+  }};
+</script>
+</html>
