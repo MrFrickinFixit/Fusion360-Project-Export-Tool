@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+Fusion Export */
+export-report.jsonl
