@@ -16,6 +16,8 @@ You need the Autodesk Fusion desktop app, access to the projects you want to exp
 
 Enable **Skip existing exports** to reuse matching files recorded by previous runs in the same destination. The script matches the Fusion file link and output extension and checks that the earlier file exists and is nonempty. The setting is off by default. It does not compare source versions, so leave it off when you want a fresh export of updated designs. Existing files stay in their original run folders, and the new report lists their locations with the status `already_exists`.
 
+In version 1.2.0, **Suppress open warnings** is available as an opt-in setting. It temporarily hides Fusion's in-command warnings while opening files. Failed opens are logged and the batch continues with the next file.
+
 ## Export formats
 
 | Fusion project content | Local output |

@@ -15,6 +15,12 @@ Choose an existing destination directory and select at least one project and one
 
 The tree shows files that match the checked **Include** types. Expand the hub, project, and folder branches to find them. If you changed the selected projects, click **Load file tree** again. Files you uncheck are marked `skipped` in the report. If the tree is blank after updating the script, check that `file_tree.html` is beside the Python script and manifest.
 
+## A warning appears while opening a file
+
+In version 1.2.0 or later, try **Suppress open warnings** in the export dialog. The option is off by default and temporarily changes Fusion's **Show in-command errors and warnings** preference during each document open. The original preference is restored when the open call returns, including on failure. File and folder errors are logged in the report while the batch continues.
+
+Fusion can still show other modal prompts, and a blocked open or STEP translation must return before the script can continue. Check the progress dialog or the last `processing` entry in the report for the current stage.
+
 ## A large export appears to hang
 
 The progress dialog shows whether Fusion is listing a folder, opening a document, translating an export, or downloading an upload. The bar advances by project. If the interface stops repainting, open the current run's `export-report.jsonl` in a text editor. Each `processing` entry is written before the operation starts, so the last entry can identify the current file and stage even if Fusion is busy.

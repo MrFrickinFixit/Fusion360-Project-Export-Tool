@@ -34,6 +34,7 @@ class ExportSettings:
     skip_existing: bool = False
     step_exclusions: frozenset = frozenset()
     selected_files: frozenset | None = None
+    suppress_open_warnings: bool = False
 
 
 def safe_name(name):
@@ -189,6 +190,20 @@ class ProjectExport:
             status = "exported_with_limitations" if detail else "exported"
             self.record(status, source, detail, target, url)
 
+    def open_document(self, documents, file, visible):
+        if not self.settings.suppress_open_warnings:
+            return documents.open(file, visible)
+
+        preferences = self.app.preferences.generalPreferences
+        show_warnings = preferences.areInCommandErrorsAndWarningsShown
+        try:
+            if show_warnings:
+                preferences.areInCommandErrorsAndWarningsShown = False
+            return documents.open(file, visible)
+        finally:
+            if show_warnings:
+                preferences.areInCommandErrorsAndWarningsShown = show_warnings
+
     def export_document(self, file, target, source, project_status):
         documents = self.app.documents
         existing = None
@@ -204,7 +219,10 @@ class ProjectExport:
             self.show_stage("Opening design or drawing", source, project_status)
             if self.progress.wasCancelled:
                 return False
-        document = existing or documents.open(file, target.suffix == ".pdf")
+        try:
+            document = existing or self.open_document(documents, file, target.suffix == ".pdf")
+        except Exception as error:
+            raise RuntimeError(f"Fusion could not open the saved document: {error}") from error
         if not document:
             raise RuntimeError("Fusion could not open the saved document.")
         try:
@@ -530,6 +548,12 @@ class ExportDialog:
             "Reuse matching files recorded by earlier runs in this destination. "
             "This does not check whether the source version changed."
         )
+        self.suppress_open_warnings = inputs.addBoolValueInput(
+            "suppress_open_warnings", "Suppress open warnings", True, "", False
+        )
+        self.suppress_open_warnings.tooltip = (
+            "Temporarily hide Fusion's in-command warnings and errors while opening documents."
+        )
         self.step_exclusions = inputs.addTextBoxCommandInput(
             "step_exclusions", "Exclude STEP paths", "", 3, False
         )
@@ -680,6 +704,7 @@ class ExportDialog:
         return ExportSettings(
             destination, projects_by_hub, formats, self.skip_existing.value, exclusions,
             frozenset(self.tree_selection) if self.tree_revision is not None else None,
+            suppress_open_warnings=self.suppress_open_warnings.value,
         )
 
     def confirm(self, args):
